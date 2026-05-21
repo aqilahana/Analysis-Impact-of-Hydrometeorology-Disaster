@@ -1,0 +1,1105 @@
+---
+title: "skripsi"
+output: html_document
+date: "2026-01-07"
+---
+# Gabung Data
+```{r}
+library(readxl)
+
+dfx <-  read_excel("data varx 10thn.xlsx", sheet = "10tahun")
+dfx
+```
+
+```{r}
+dfb <-  read_excel("data bencana 10thn.xlsx", sheet = "10tahun_Kejadian")
+dfb
+```
+
+
+# Preprocessing Data
+```{r}
+library(dplyr)
+library(tidyr)
+
+df_x_unique <- dfx %>%
+  distinct(WADMKK, Tahun, .keep_all = TRUE)
+
+df_merged <- df_x_unique %>%
+  left_join(dfb, by = c("WADMKK", "Tahun"))
+
+df <- df_merged %>%
+  mutate(across(where(is.numeric), ~replace_na(.x, 0)))
+
+df
+```
+
+```{r}
+df <- df %>%
+  mutate(
+    Fasilitas_Rusak = ifelse(WADMKK == "Tegal" & Tahun == 2024, NA, Fasilitas_Rusak),
+    flag_anomali = ifelse(WADMKK == "Tegal" & Tahun == 2024, 1, 0)
+  )
+df
+```
+
+```{r}
+library(dplyr)
+library(zoo)
+
+df <- df %>%
+  arrange(WADMKK, Tahun) %>%
+  group_by(WADMKK) %>%
+  mutate(
+    Fasilitas_Rusak = na.locf(Fasilitas_Rusak, na.rm = FALSE)
+  ) %>%
+  ungroup()
+
+df
+```
+
+
+# EDA
+## Statistik Deskriptif
+```{r}
+summary(df)
+```
+
+```{r}
+sd_df <- data.frame(
+  Variabel = names(df),
+  SD = sapply(df, sd, na.rm = TRUE)
+)
+sd_df <- sd_df %>%
+  mutate(SD = format(SD, scientific = FALSE, digits = 6))
+
+sd_df
+```
+
+
+## Peta
+```{r}
+library(sf)
+library(spdep)
+library(lmtest)
+library(tmap)
+library(dplyr)
+
+# Baca shapefile
+gdf <- st_read("Batas Wilayah Kabupaten 2024/LapakGIS_Batas_Kabupaten_2024.shp")
+#View(gdf)
+
+gdf_jateng <- gdf %>%
+  filter(WADMPR %in% "Jawa Tengah")
+
+nrow(gdf_jateng)
+plot(st_geometry(gdf_jateng))
+gdf_jateng
+```
+
+```{r}
+data_rata2 <-  read_excel("data rata2 all variabel.xlsx", sheet = "WILAYAH")
+
+gdf_jateng1 <- merge(gdf_jateng, data_rata2, by = "WADMKK", all.x = TRUE)
+#View(gdf)
+gdf_jateng1
+```
+
+```{r}
+library(sf)
+library(ggplot2)
+library(dplyr)
+library(ggrepel)
+library(sf)
+library(ggplot2)
+
+var <- c("PPM", "Kejadian_Bencana", "Korban_Jiwa", 
+         "Rumah_Rusak", "Fasilitas_Rusak",
+         "IPM", "Rasio_Ketergantungan", 
+         "Populasi", "PDRB_ADHK")
+judul <- c(
+  PPM = "Persentase Penduduk Miskin",
+  Kejadian_Bencana = "Jumlah Kejadian Bencana",
+  Korban_Jiwa = "Jumlah Korban Jiwa",
+  Rumah_Rusak = "Jumlah Rumah Rusak",
+  Fasilitas_Rusak = "Jumlah Fasilitas Rusak",
+  IPM = "Indeks Pembangunan Manusia (IPM)",
+  Rasio_Ketergantungan = "Rasio Ketergantungan",
+  Populasi = "Jumlah Penduduk",
+  PDRB_ADHK = "PDRB"
+)
+
+plots <- lapply(var, function(v) {
+  ggplot(gdf_jateng1) +
+    geom_sf(aes(fill = .data[[v]])) +
+    scale_fill_viridis_c() +
+    labs(
+      title = paste("Peta", judul[[v]]),
+      fill  = NULL
+    ) +
+    theme_minimal()
+})
+for (p in plots) print(p)
+```
+
+
+## Line Chart
+```{r}
+library(dplyr)
+library(tidyr)
+
+vars_to_plot <- c(
+  "PPM", "Kejadian_Bencana", "Korban_Jiwa", "Rumah_Rusak", "Fasilitas_Rusak", "Kerusakan",
+         "Banjir","Cuaca_Ekstrem","Gelombang","Kebakaran_Hutan","Kekeringan", "Longsor",
+         "IPM", "Rasio_Ketergantungan", "Populasi", "PDRB_ADHK"
+)
+
+df_long <- df %>%
+  dplyr::select(WADMKK, Tahun, dplyr::all_of(vars_to_plot)) %>%
+  tidyr::pivot_longer(
+    cols = -c(WADMKK, Tahun),
+    names_to = "variable",
+    values_to = "value"
+  )
+
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# 1. Variabel
+var <- c("PPM", "Kejadian_Bencana", "Korban_Jiwa", 
+         "Rumah_Rusak", "Fasilitas_Rusak",
+         "IPM", "Rasio_Ketergantungan", "Populasi", "PDRB_ADHK")
+
+# 2. Label + satuan
+label_y <- c(
+  PPM = "Persentase Penduduk Miskin (%)",
+  Kejadian_Bencana = "Jumlah Kejadian (kejadian)",
+  Korban_Jiwa = "Jumlah Korban Jiwa (jiwa)",
+  Rumah_Rusak = "Jumlah Rumah Rusak (unit)",
+  Fasilitas_Rusak = "Jumlah Fasilitas Rusak (unit)",
+  IPM = "Indeks Pembangunan Manusia",
+  Rasio_Ketergantungan = "Rasio Ketergantungan (%)",
+  Populasi = "Jumlah Penduduk (ribu jiwa)",
+  PDRB_ADHK = "PDRB ADHK (Juta Rupiah)"
+)
+
+# 3. Hitung rata-rata
+df_line <- df_long %>%
+  filter(variable %in% var) %>%
+  group_by(Tahun, variable) %>%
+  summarise(mean_value = mean(value, na.rm = TRUE), .groups = "drop")
+
+# 4. Loop plot
+for (v in var) {
+  
+  data_plot <- df_line %>% filter(variable == v)
+  
+  p <- ggplot(data_plot, aes(x = Tahun, y = mean_value, group = 1)) +
+    geom_line(color = "steelblue", size = 1.2) +
+    geom_point(color = "darkblue", size = 2.5) +
+    
+    # 🔥 TAMBAHAN LABEL ANGKA
+    geom_text(aes(label = round(mean_value, 2)), 
+              vjust = -0.8, size = 3.5) +
+    
+    theme_minimal() +
+    theme(
+      plot.title = element_text(face = "bold", size = 12),
+      panel.grid.minor = element_blank(),
+      axis.text.x = element_text(angle = 0)
+    ) +
+    scale_x_continuous(breaks = unique(df_line$Tahun)) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+    labs(
+      title = paste("Tren Perubahan", v, "Tahun 2015 - 2024 di Provinsi Jawa Tengah"),
+      x = "Tahun",
+      y = label_y[v]
+    )
+  
+  print(p)
+}
+```
+
+## Heatmap
+```{r}
+library(plm)
+library(tibble)
+library(ggplot2)
+var <- c("PPM", "Kejadian_Bencana", "Korban_Jiwa", 
+         "Rumah_Rusak", "Fasilitas_Rusak",
+         "IPM", "Rasio_Ketergantungan", "Populasi", "PDRB_ADHK")
+
+df_corr <- df %>%
+  select(all_of(var))
+
+corr_mat <- cor(df_corr, method = "spearman")
+
+corr_long <- as.data.frame(corr_mat) %>%
+  rownames_to_column("Var1") %>%
+  pivot_longer(-Var1, names_to = "Var2", values_to = "Correlation")
+
+ggplot(corr_long, aes(Var1, Var2, fill = Correlation)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(
+    low = "blue",
+    mid = "white",
+    high = "red",
+    midpoint = 0,
+    limits = c(-1, 1)
+  ) +
+  theme_minimal() +
+  labs(
+    title = "Heatmap Korelasi Pearson",
+    x = NULL,
+    y = NULL,
+    fill = "Korelasi"
+  ) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+```
+
+## Density Plot
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# urutan variabel
+urutan_var <- c("PPM", "Kejadian_Bencana", "Fasilitas_Rusak", 
+                "Rumah_Rusak", "Korban_Jiwa", "IPM", 
+                "Rasio_Ketergantungan", "Populasi", "PDRB_ADHK")
+
+# filter + atur urutan
+df_plot <- df_long %>%
+  filter(variable %in% var) %>%
+  mutate(variable = factor(variable, levels = urutan_var))
+
+p <- ggplot(df_plot, aes(x = value)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 30,
+    fill = "grey80",
+    color = "black"
+  ) +
+  geom_density(color = "blue", linewidth = 1) +
+  
+  facet_wrap(~variable, scales = "free") +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 16, face = "bold"),
+    strip.text = element_text(size = 12, face = "bold"),
+    axis.title = element_text(size = 12),
+    axis.text = element_text(size = 10)
+  ) +
+  labs(
+    title = "Histogram dan Plot Kepadatan Seluruh Variabel",
+    x = "Nilai",
+    y = "Kepadatan"
+  )
+
+print(p)
+```
+
+
+# Transformasi Data
+```{r}
+library(dplyr)
+
+# Fungsi transformasi
+safe_log <- function(x, adjustment = NULL) {
+  x <- as.numeric(as.character(x))
+  
+  if(is.null(adjustment)) {
+    if(any(x <= 0, na.rm = TRUE)) {
+      # Menghindari error log(0) atau log(negatif)
+      adjustment <- 0.5
+    } else {
+      adjustment <- 0
+    }
+  }
+  return(log(x + adjustment))
+}
+
+transform_map <- list(
+  PPM = safe_log,
+  Kejadian_Bencana = safe_log,
+  Korban_Jiwa = safe_log,
+  Rumah_Rusak = safe_log,
+  Fasilitas_Rusak = safe_log,
+  Rasio_Ketergantungan = safe_log,
+  PDRB_ADHK = safe_log,
+  Populasi = safe_log,
+  IPM = safe_log
+)
+
+data_normalized <- df
+
+for (v in names(transform_map)) {
+  if (v %in% names(df)) {
+    # --- PROSES TRANSFORMASI ---
+    data_normalized[[paste0(v, "_tr")]] <- transform_map[[v]](df[[v]])
+  }
+}
+```
+
+## After Transformation
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+vars_to_plot_tr <- paste0(var, "_tr")
+
+df_long2 <- data_normalized %>%
+  select(Tahun, all_of(vars_to_plot_tr)) %>%
+  pivot_longer(
+    cols = -Tahun,
+    names_to = "variable",
+    values_to = "value"
+  )
+
+# 🔥 urutan variabel
+urutan_var_tr <- paste0(c("PPM", "Kejadian_Bencana", "Fasilitas_Rusak", 
+                          "Rumah_Rusak", "Korban_Jiwa", "IPM", 
+                          "Rasio_Ketergantungan", "Populasi", "PDRB_ADHK"), "_tr")
+
+df_long2 <- df_long2 %>%
+  mutate(variable = factor(variable, levels = urutan_var_tr))
+
+p <- ggplot(df_long2, aes(x = value)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 30,
+    fill = "grey80",
+    color = "black"
+  ) +
+  geom_density(color = "blue", linewidth = 1) +
+  
+  facet_wrap(~variable, scales = "free", ncol = 3) +
+  
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 16, face = "bold"),
+    strip.text = element_text(size = 11, face = "bold"),
+    axis.title = element_text(size = 12),
+    axis.text = element_text(size = 10)
+  ) +
+  labs(
+    title = "Histogram & Density Setelah Transformasi (_tr)",
+    x = "Nilai",
+    y = "Density"
+  )
+
+print(p)
+```
+
+
+# Modelling
+```{r}
+# Load library
+library(plm)
+library(lmtest)
+```
+
+```{r}
+pdata <- pdata.frame(data_normalized, index = c("WADMKK", "Tahun"))
+summary(pdata)
+```
+
+## CEM
+```{r}
+library(plm)
+# Common Effect Model (CEM)
+cem_model <- plm(
+  PPM_tr ~ Kejadian_Bencana_tr + Fasilitas_Rusak_tr + Rumah_Rusak_tr + Korban_Jiwa_tr + IPM_tr + Rasio_Ketergantungan_tr + Populasi_tr + PDRB_ADHK_tr,
+  data = pdata,
+  model = "pooling"
+)
+summary(cem_model)
+```
+
+## FEM
+```{r}
+# Fixed Effect Model (FEM) efek individu
+fem_model <- lm(
+  PPM_tr ~ Kejadian_Bencana_tr + Fasilitas_Rusak_tr + Rumah_Rusak_tr + Korban_Jiwa_tr + IPM_tr + Rasio_Ketergantungan_tr + Populasi_tr + PDRB_ADHK_tr + factor(WADMKK), data = pdata)
+summary(fem_model)
+```
+
+```{r}
+# Fixed Effect Model (FEM) efek waktu
+fem_model2 <- lm(
+  PPM_tr ~ Kejadian_Bencana_tr + Fasilitas_Rusak_tr + Rumah_Rusak_tr + Korban_Jiwa_tr + IPM_tr + Rasio_Ketergantungan_tr + Populasi_tr + PDRB_ADHK_tr + factor(Tahun), data = pdata)
+summary(fem_model2)
+```
+
+## REM
+```{r}
+# Random Effect Model (REM)
+rem_model <- plm(
+  PPM_tr ~ Kejadian_Bencana_tr + Fasilitas_Rusak_tr + Rumah_Rusak_tr + Korban_Jiwa_tr + IPM_tr + Rasio_Ketergantungan_tr + Populasi_tr + PDRB_ADHK_tr, data = pdata, model = "random", index = c("WADMKK", "Tahun"))
+summary(rem_model)
+```
+
+```{r}
+chi_table <- qchisq(1 - 0.05, 8)
+chi_table
+```
+
+```{r}
+alpha <- 0.05
+df_parsial <- df.residual(rem_model)
+
+t_tabel <- qt(1 - alpha/2, df_parsial)
+round(t_tabel,4)
+```
+
+```{r}
+# 1. Ekstrak nilai random effects
+re_values <- ranef(rem_model)
+
+# 2. Ubah menjadi data frame
+tabel_re <- data.frame(
+  Individu = names(re_values),
+  Random_Effect = as.numeric(re_values)
+)
+
+# Tampilkan tabel
+print(tabel_re)
+```
+
+# Evaluasi Model
+```{r}
+evaluate_model <- function(model, actual, model_name) {
+  pred <- predict(model)
+  rmse <- sqrt(mean((actual - pred)^2, na.rm = TRUE))
+  mae <- mean(abs(actual - pred), na.rm = TRUE)
+  mape <- mean(abs((actual - pred) / ifelse(actual == 0, 1e-10, actual)), na.rm = TRUE) * 100
+  
+  s <- summary(model)
+  
+  # Cek apakah model adalah objek 'plm' atau 'lm'
+  if (inherits(model, "plm")) {
+    r2 <- s$r.squared["rsq"]
+    adj_r2 <- s$r.squared["adjrsq"]
+  } else {
+    # Untuk objek 'lm' (FEM LSDV)
+    r2 <- s$r.squared
+    adj_r2 <- s$adj.r.squared
+  }
+  
+  data.frame(
+    Model = model_name,
+    RMSE = round(rmse, 5),
+    MAE = round(mae, 5),
+    MAPE = paste0(round(mape, 3), "%"),
+    R_Squared = round(as.numeric(r2), 4),
+    Adj_R_Squared = round(as.numeric(adj_r2), 4),
+    stringsAsFactors = FALSE
+  )
+}
+# 2. List Model yang akan dibandingkan
+models <- list(
+  
+  "CEM" = cem_model,
+  "FEM Efek Individu" = fem_model,
+  "FEM Efek Waktu" = fem_model2,
+  "REM" = rem_model
+)
+
+# 3. Jalankan Loop untuk Menggabungkan Hasil
+# Pastikan pdata$PPM_tr sesuai dengan variabel dependen model
+model_comparison <- do.call(rbind, lapply(names(models), function(n) {
+  evaluate_model(models[[n]], pdata$PPM_tr, n)
+}))
+
+# 4. Tampilkan Hasil
+print(model_comparison)
+```
+
+
+# Pemilihan Model Terbaik
+## Uji Chow
+```{r}
+# Uji Chow
+chow_manual <- function(cem_model, fem_model, data, id_var, time_var, alpha = 0.05) {
+  
+  # Residual Sum of Squares
+  SSR_CEM <- sum(residuals(cem_model)^2)
+  SSR_FEM <- sum(residuals(fem_model)^2)
+  
+  # Parameter panel
+  N <- length(unique(data[[id_var]]))    # jumlah cross-section
+  T <- length(unique(data[[time_var]]))  # jumlah time
+  K <- length(coef(cem_model)) - 1        # jumlah variabel independen
+  
+  # Statistik F Chow (Hitung)
+  F_chow <- ((SSR_CEM - SSR_FEM) / (N - 1)) /
+            (SSR_FEM / (N * T - N - K))
+  
+  # Derajat bebas
+  df1 <- N - 1
+  df2 <- N * T - N - K
+  
+  # Menghitung F-tabel (Baris Baru)
+  F_tabel <- qf(1 - alpha, df1, df2)
+  
+  # p-value
+  p_value <- 1 - pf(F_chow, df1, df2)
+  
+  # Output
+  cat("--- Hasil Uji Chow ---\n")
+  cat("Chow Test F-statistic :", round(F_chow), "\n") 
+  cat("F-tabel (alpha", alpha,")  :", round(F_tabel, 4), "\n")
+  cat("P-value               :", sprintf("%.20f", p_value), "\n") 
+  cat("df1 (N-1)             :", df1, "\n") 
+  cat("df2 (NT-N-K)          :", df2, "\n") 
+  
+  # Keputusan berdasarkan F-hitung vs F-tabel atau p-value
+  keputusan <- if(p_value < alpha) {
+    "Tolak H0 - Gunakan Fixed Effects Model (FEM)"
+  } else {
+    "Gagal Tolak H0 - Gunakan Common Effects Model (CEM)"
+  }
+  
+  cat("Keputusan             :", keputusan, "\n")
+}
+
+chow_manual(cem_model, fem_model, pdata, "WADMKK", "Tahun")
+
+```
+
+## Uji Hausman
+```{r}
+# Uji Hausman
+hausman_manual <- function(fem_model, rem_model, id_var = "WADMKK", alpha = 0.05) {
+  # 1. Tentukan Variabel
+  vars <- names(coef(fem_model))
+  vars <- vars[!grepl("Intercept", vars)]
+  vars <- vars[!grepl(paste0("factor\\(", id_var, "\\)"), vars)]
+  
+  df_hausman <- length(vars) # Derajat bebas
+  
+  # 2. Ambil Koefisien
+  beta_fem <- coef(fem_model)[vars]
+  beta_rem <- coef(rem_model)[vars]
+  
+  # 3. Hitung Matriks Varians-Kovarians
+  vcov_fem <- vcov(fem_model)[vars, vars]
+  vcov_rem <- vcov(rem_model)[vars, vars]
+  
+  # 4. Hitung Statistik Uji W (Chi-square hitung)
+  W <- as.numeric(
+    t(beta_fem - beta_rem) %*%
+      solve(vcov_fem - vcov_rem) %*%
+      (beta_fem - beta_rem)
+  )
+  
+  # 5. Hitung Nilai Chi-Square Tabel (Baris Baru)
+  chi_tabel <- qchisq(1 - alpha, df_hausman)
+  
+  # 6. Hitung p-value
+  p_value <- 1 - pchisq(W, df_hausman)
+  
+  # 7. Hasil Keputusan
+  cat("--- Hasil Uji Hausman ---\n")
+  cat("Hausman Test Statistic (W) :", round(W, 4), "\n")
+  cat("Chi-Square Tabel (df=", df_hausman,") :", round(chi_tabel, 4), "\n")
+  cat("P-value                    :", round(p_value, 4), "\n")
+  
+  # Logika Keputusan
+  keputusan <- if(p_value < alpha) {
+    "Tolak H0 - Gunakan Fixed Effects Model (FEM)"
+  } else {
+    "Gagal Tolak H0 - Gunakan Random Effects Model (REM)"
+  }
+  
+  cat("Keputusan                  :", keputusan, "\n")
+}
+
+# Cara menjalankan:
+hausman_manual(fem_model, rem_model)
+
+```
+
+## Uji Lagrange Multiplier
+```{r}
+# Uji LM (Breusch-Pagan)
+lm_manual <- function(cem_model, pdata, id_var, time_var, alpha = 0.05) {
+  
+  library(dplyr)
+  
+  # Ambil residual CEM
+  pdata$e_it <- residuals(cem_model)
+  
+  # Tentukan N dan T
+  N <- length(unique(pdata[[id_var]]))
+  T <- length(unique(pdata[[time_var]]))
+  
+  # Hitung komponen LM
+  sum_e_i <- pdata %>%
+    group_by(.data[[id_var]]) %>%
+    summarise(sum_e = sum(e_it), .groups = "drop")
+  
+  numerator   <- sum(sum_e_i$sum_e^2)
+  denominator <- sum(pdata$e_it^2)
+  
+  # Statistik LM (Greene, 2012)
+  LM_stat <- (N * T) / (2 * (T - 1)) *
+    ((numerator / denominator - 1)^2)
+  
+  # p-value (chi-square df = 1)
+  p_value <- 1 - pchisq(LM_stat, df = 1)
+  
+  # Keputusan
+  cat("LM Statistic :", LM_stat, "\n")
+  cat("p-value      :", p_value, "\n")
+  cat("Keputusan:", ifelse(p_value < 0.05, 
+                           "Tolak H0 - Gunakan Random Effects Model", 
+                           "Gagal Tolak H0 - Gunakan Common Effects Model"), "\n")
+}
+
+lm_manual(cem_model = cem_model, pdata = pdata, id_var = "WADMKK", time_var  = "Tahun")
+```
+
+
+# Interpretasi Model Terpilih
+```{r}
+library(ggplot2)
+y_actual = pdata$PPM_tr
+y_pred = predict(rem_model)
+
+rmse <- sqrt(mean((y_actual - y_pred)^2, na.rm = TRUE))
+mae <- mean(abs(y_actual - y_pred), na.rm = TRUE)
+mape <- mean(abs((y_actual - y_pred) / ifelse(y_actual == 0, 1e-10, y_actual)), na.rm = TRUE) * 100
+
+df_eval <- data.frame(
+  aktual   = y_actual,
+  prediksi = y_pred
+) %>%
+  dplyr::filter(is.finite(aktual), is.finite(prediksi))
+
+ggplot(df_eval, aes(x = aktual, y = prediksi)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "red") +
+  annotate(
+    "text",
+    x = max(df_eval$aktual) * 0.6,
+    y = max(df_eval$prediksi) * 0.2,
+    label = paste0(
+      "RMSE = ", round(rmse, 2), "\n",
+      "MAE  = ", round(mae, 2), "\n",
+      "MAPE = ", round(mape, 2), "%"
+    ),
+    hjust = 0
+  ) +
+  theme_minimal() +
+  labs(
+    title = "Aktual vs Prediksi PPM (Skala Asli)",
+    x = "PPM Aktual",
+    y = "PPM Prediksi"
+  )
+
+```
+
+## Visualisasi Perbandingan Aktual dan Prediksi
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+y_actual <- pdata$PPM_tr
+y_pred   <- predict(rem_model)
+
+df_plot <- pdata %>%
+  mutate(
+    aktual   = y_actual,
+    prediksi = y_pred
+  ) %>%
+  filter(is.finite(aktual), is.finite(prediksi)) %>%
+  select(Tahun, WADMKK, aktual, prediksi) %>%
+  pivot_longer(
+    cols = c(aktual, prediksi),
+    names_to = "tipe",
+    values_to = "nilai"
+  )
+
+tahun_unik <- sort(unique(df_plot$Tahun))
+
+# Buat folder penyimpanan (jika belum ada)
+dir.create("scatter_hasil", showWarnings = FALSE)
+
+for (th in tahun_unik) {
+  
+  p <- df_plot %>%
+    filter(Tahun == th) %>%
+    ggplot(aes(x = as.factor(WADMKK), 
+               y = nilai,
+               color = tipe,
+               group = tipe)) +   # <-- penting!
+    
+    geom_line(size = 1) +        # <-- garis
+    geom_point(size = 2.5, alpha = 0.8) +  # <-- titik
+    
+    scale_color_manual(values = c(
+      "aktual"   = "black",
+      "prediksi" = "orange"
+    )) +
+    
+    theme_minimal() +
+    labs(
+      title = paste("Perbandingan Aktual vs Prediksi - Tahun", th),
+      x = "WADMKK",
+      y = "PPM (%)",
+      color = ""
+    ) +
+    theme(
+      axis.text.x = element_text(
+        angle = 90,
+        vjust = 0.5,
+        hjust = 1,
+        size = 8
+      )
+    )
+  
+  print(p)
+}
+```
+
+```{r}
+y_pred   <- predict(rem_model)
+
+tabel_pred <- data.frame(
+  WADMKK = pdata$WADMKK,
+  Tahun = pdata$Tahun,
+  y_actual = pdata$PPM_tr,   # sesuaikan dengan variabel dependen kamu
+  y_pred = y_pred
+)
+
+tabel_pred
+```
+
+
+# Uji Asumsi
+- normalitas --> ks, jb, ad
+- multikolinearitas --> vif
+- heteroskedastisitas --> glejser, bp
+- autokorelasi --> breusch-godfrey
+
+## Normalitas
+H0: normal
+H1: tidak normal
+
+```{r}
+library(tseries)
+library(nortest)
+
+ks.test(residuals(rem_model), "pnorm")
+jarque.bera.test(residuals(rem_model))
+ad.test(residuals(rem_model))
+```
+
+## Multikolinearitas
+VIF < 10 --> tidak ada multiko (memenuhi asumsi)
+```{r}
+library(car)
+# Gunakan data.frame biasa, bukan pdata
+vif(rem_model)
+```
+
+## Heterokedastisitas
+HETEROKEDASTISITAS --> tidak boleh hetero krn estimasi varians akan tidak efisien
+H0: tidak heterokedastisitas (konstan)
+H1: heterokedastisitas (tidak konstan)
+```{r}
+glejser_rem_test <- function(rem_model, pdata,
+                             transform = c("none", "square", "sqrt"),
+                             alpha = 0.05) {
+  
+  transform <- match.arg(transform)
+  
+  # Residual absolut
+  res_abs <- abs(residuals(rem_model))
+  
+  # Variabel independen (otomatis dari model)
+  indep_vars <- names(coef(rem_model))
+  indep_vars <- indep_vars[!indep_vars %in% "(Intercept)"]
+  
+  # Data
+  df <- as.data.frame(pdata)
+  df$res_abs <- res_abs
+  
+  X <- df[, indep_vars, drop = FALSE]
+  
+  # Transformasi X
+  if (transform == "square") {
+    X <- as.data.frame(lapply(X, function(x) x^2))
+    colnames(X) <- paste0(indep_vars, "_sq")
+  }
+  
+  if (transform == "sqrt") {
+    X <- as.data.frame(lapply(X, function(x) sqrt(abs(x))))
+    colnames(X) <- paste0(indep_vars, "_sqrt")
+  }
+  
+  glejser_data <- cbind(res_abs = df$res_abs, X)
+  
+  # Formula
+  glejser_formula <- as.formula(
+    paste("res_abs ~", paste(colnames(X), collapse = " + "))
+  )
+  
+  # Estimasi
+  glejser_model <- lm(glejser_formula, data = glejser_data)
+  sum_model <- summary(glejser_model)
+  
+  # P-value koefisien (tanpa intercept)
+  pvals <- sum_model$coefficients[-1, 4]
+  
+  hetero <- any(pvals < alpha)
+  
+  keputusan <- ifelse(
+    hetero,
+    "Tolak H0 → Terdapat heterokedastisitas",
+    "Gagal Tolak H0 → Tidak terdapat heterokedastisitas"
+  )
+  
+  # OUTPUT
+  cat("\n=====================================\n")
+  cat("        UJI GLEJSER (REM)\n")
+  cat("=====================================\n")
+  cat("Transformasi X :", transform, "\n")
+  cat("Alpha          :", alpha, "\n\n")
+  
+  cat("P-value Koefisien:\n")
+  for (i in seq_along(pvals)) {
+    cat(" -", names(pvals)[i], ":", round(pvals[i], 5), "\n")
+  }
+  
+  cat("\nKeputusan:\n")
+  cat(keputusan, "\n")
+  cat("=====================================\n")
+  
+  invisible(list(
+    model = glejser_model,
+    p_values = pvals,
+    keputusan = keputusan
+  ))
+}
+
+glejser_rem_test(rem_model, pdata, transform = "none")
+glejser_rem_test(rem_model, pdata, transform = "square")
+glejser_rem_test(rem_model, pdata, transform = "sqrt")
+
+
+```
+
+```{r}
+# Uji Glejser untuk REM
+glejser_rem_test <- function(rem_model, pdata) {
+  
+  # Dapatkan residual absolut
+  res_abs <- abs(residuals(rem_model))
+  
+  # Dapatkan variabel independen
+  independent_vars <- names(coefficients(rem_model))
+  independent_vars <- independent_vars[!independent_vars %in% c("(Intercept)")]
+  
+  # Buat data frame dari pdata
+  model_data <- as.data.frame(pdata)
+  model_data$res_abs <- res_abs
+  
+  # Regresi Glejser
+  glejser_formula <- as.formula(
+    paste("res_abs ~", paste(independent_vars, collapse = " + "))
+  )
+  
+  glejser_model <- lm(glejser_formula, data = model_data)
+  
+  # Uji signifikansi
+  library(lmtest)
+  f_test <- waldtest(glejser_model, test = "F")
+  
+  cat("=== GLEJSER TEST FOR REM ===\n")
+  cat("F-statistic:", f_test$F[2], "\n")
+  cat("P-value:", f_test$`Pr(>F)`[2], "\n")
+  cat("Keputusan:", ifelse(f_test$`Pr(>F)`[2] < 0.05, 
+                          "Ada heteroskedastisitas", 
+                          "Tidak ada heteroskedastisitas"), "\n")
+  
+  return(list(
+    model = glejser_model,
+    f_test = f_test
+  ))
+}
+
+# Jalankan untuk REM
+glejser_rem_results <- glejser_rem_test(rem_model, pdata)
+```
+
+## Autokorelasi
+AUTOKORELASI --> tidak boleh autokorelasi
+H0: tidak ada autokorelasi
+H1: ada autokorelasi
+
+```{r}
+library(lmtest)
+pbgtest(rem_model, order = 2)
+```
+
+```{r}
+pdwtest(rem_model)
+```
+
+```{r}
+# Breusch-Godfrey untuk REM
+bgtest_rem <- function(rem_model, order = 1) {
+  
+  # Dapatkan residual
+  res <- residuals(rem_model)
+  
+  # Dapatkan data panel
+  pdata <- attr(rem_model$model, "index")
+  individuals <- unique(pdata[[1]])
+  time_periods <- unique(pdata[[2]])
+  
+  # Buat lagged residuals dengan panel structure
+  lagged_res <- numeric(length(res))
+  
+  for(ind in individuals) {
+    ind_index <- which(pdata[[1]] == ind)
+    
+    # Urutkan berdasarkan waktu
+    time_ind <- pdata[[2]][ind_index]
+    res_ind <- res[ind_index]
+    
+    # Urutkan berdasarkan waktu
+    time_order <- order(time_ind)
+    res_ordered <- res_ind[time_order]
+    
+    # Buat lagged residuals
+    if(length(res_ordered) > order) {
+      for(i in (order+1):length(res_ordered)) {
+        original_index <- ind_index[time_order[i]]
+        lagged_res[original_index] <- res_ordered[i-order]
+      }
+    }
+  }
+  
+  # Regresi auxiliary
+  auxiliary_data <- data.frame(
+    res = res,
+    lag_res = lagged_res
+  )
+  
+  auxiliary_data <- na.omit(auxiliary_data)
+  
+  if(nrow(auxiliary_data) > 0) {
+    auxiliary_model <- lm(res ~ lag_res, data = auxiliary_data)
+    r_squared <- summary(auxiliary_model)$r.squared
+    lm_stat <- nrow(auxiliary_data) * r_squared
+    p_value <- pchisq(lm_stat, df = order, lower.tail = FALSE)
+  } else {
+    lm_stat <- NA
+    p_value <- NA
+  }
+  
+  return(list(
+    lm_statistic = lm_stat,
+    p_value = p_value,
+    order = order,
+    decision = ifelse(p_value < 0.05, "Autokorelasi", "Tidak ada autokorelasi")
+  ))
+}
+
+# Jalankan untuk REM
+bg_rem_result <- bgtest_rem(rem_model, order = 1)
+cat("REM - BG Test:\n")
+cat("LM statistic:", bg_rem_result$lm_statistic, "\n")
+cat("P-value:", bg_rem_result$p_value, "\n")
+cat("Keputusan:", bg_rem_result$decision, "\n")
+```
+
+```{r}
+bgtest_rem_corrected <- function(rem_model, order = 2) {
+  res <- residuals(rem_model)
+  pdata <- attr(rem_model$model, "index")
+  individuals <- unique(pdata[[1]])
+  
+  # Buat dataframe untuk semua lag
+  lag_data <- data.frame(res = res)
+  
+  # Buat multiple lags
+  for(lag in 1:order) {
+    lag_col <- numeric(length(res))
+    
+    for(ind in individuals) {
+      ind_index <- which(pdata[[1]] == ind)
+      time_ind <- pdata[[2]][ind_index]
+      res_ind <- res[ind_index]
+      
+      time_order <- order(time_ind)
+      res_ordered <- res_ind[time_order]
+      
+      if(length(res_ordered) > lag) {
+        for(i in (lag+1):length(res_ordered)) {
+          original_index <- ind_index[time_order[i]]
+          lag_col[original_index] <- res_ordered[i-lag]
+        }
+      }
+    }
+    lag_data[paste0("lag", lag)] <- lag_col
+  }
+  
+  # Hapus NA
+  lag_data <- na.omit(lag_data)
+  
+  if(nrow(lag_data) > 0) {
+    # Buat formula dengan semua lag
+    lag_formula <- as.formula(paste("res ~", paste(paste0("lag", 1:order), collapse = " + ")))
+    auxiliary_model <- lm(lag_formula, data = lag_data)
+    
+    r_squared <- summary(auxiliary_model)$r.squared
+    lm_stat <- nrow(lag_data) * r_squared
+    p_value <- pchisq(lm_stat, df = order, lower.tail = FALSE)
+    
+    return(list(
+      lm_statistic = lm_stat,
+      p_value = p_value,
+      order = order,
+      decision = ifelse(p_value < 0.05, "Tolak H0 - Ada autokorelasi", "Gagal tolak H0 - Tidak ada autokorelasi")
+    ))
+  } else {
+    return(list(
+      lm_statistic = NA,
+      p_value = NA,
+      order = order,
+      decision = "Tidak dapat dihitung - data tidak cukup"
+    ))
+  }
+}
+
+# Jalankan untuk REM
+bg_rem_result <- bgtest_rem_corrected(rem_model, order = 2)
+cat("REM - BG Test:\n")
+cat("LM statistic:", bg_rem_result$lm_statistic, "\n")
+cat("P-value:", bg_rem_result$p_value, "\n")
+cat("Keputusan:", bg_rem_result$decision, "\n")
+```
+
+
+# Penanganan Heteroskedastisitas dan Autokorelasi
+```{r}
+library(lmtest)
+library(plm)
+# White Robust
+coeftest(rem_model, vcov = vcovHC(rem_model, type = "HC1", cluster = "group"))
+# Driscol Kraay
+coeftest(rem_model, vcov = vcovSCC(rem_model, type = "HC1"))
+```
+
+
